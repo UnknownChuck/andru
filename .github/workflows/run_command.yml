@@ -1,34 +1,73 @@
-name: Andru Command Runner
+name: JARVIS 24/7 Cloud Lab
 
 on:
-  workflow_dispatch:
-    inputs:
-      command:
-        description: 'Command to run'
-        required: true
-        default: 'echo "Hello"'
+  workflow_dispatch: # ඕන වෙලාවක අතින් Start කරන්න
+  schedule:
+    - cron: '0 */6 * * *' # පැය 6න් 6ට ස්වයංක්‍රීයව Restart වෙන්න
+
+concurrency:
+  group: jarvis-cloud-lab
+  cancel-in-progress: true
 
 jobs:
-  run-cmd:
+  run-jarvis:
     runs-on: ubuntu-latest
+    timeout-minutes: 355 # පැය 5 විනාඩි 55 (GitHub 6h limit එකට කලින්)
+
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v3
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-      - name: Run user command and save output
-        run: |
-          echo "Running command..."
-          ${{ github.event.inputs.command }} > output.txt 2>&1 || echo "Command executed with errors" >> output.txt
-          cat output.txt
-
-      - name: Save output to andru-storage
-        uses: dmnemec/copy_file_to_another_repo_action@main
-        env:
-          API_TOKEN_GITHUB: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
         with:
-          source_file: 'output.txt'
-          destination_repo: 'andru-storage'
-          destination_folder: 'logs'
-          user_email: 'andru@ai.com'
-          user_name: 'Andru AI'
-          commit_message: 'Automated command output from Andru'
+          python-version: '3.11'
+
+      - name: Install System Analysis Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git curl build-essential binutils file
+
+      - name: Create Safe Sandbox Workspace
+        run: |
+          sudo mkdir -p /app/workspace
+          sudo chown -R $USER:$USER /app/workspace
+
+      - name: Install Python Dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Cloudflared
+        run: |
+          curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o cloudflared
+          chmod +x cloudflared
+          sudo mv cloudflared /usr/local/bin/
+
+      - name: Start JARVIS & Cloudflare Tunnel
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_VOICE_API_KEY: ${{ secrets.GEMINI_VOICE_API_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MEMORY_REPO: ${{ secrets.MEMORY_REPO }}
+        run: |
+          # JARVIS app එක background එකේ run කරනවා
+          python app.py > jarvis.log 2>&1 &
+          
+          # Server එක Port 7860 වල start වෙනකන් තත්පර 10ක් ඉන්නවා
+          sleep 10
+          
+          # Cloudflare Tunnel එක start කරලා URL එක log එකේ පෙන්වනවා
+          cloudflared tunnel --url http://localhost:7860 --no-autoupdate > tunnel.log 2>&1 &
+          sleep 8
+          
+          echo "=========================================="
+          echo "⚡ JARVIS LIVE URL:"
+          grep -o 'https://[-a-zA-Z0-9]*\.trycloudflare\.com' tunnel.log | head -n 1
+          echo "=========================================="
+          
+          # පැය 5 විනාඩි 50ක් (තත්පර 21000) server එක live තියාගන්නවා
+          sleep 21000
